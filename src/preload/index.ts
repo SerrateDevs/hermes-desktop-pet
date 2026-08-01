@@ -67,6 +67,19 @@ const api = {
     return () => ipcRenderer.removeListener('pet:wake', handler);
   },
 
+  /** Show the native context menu (right-click) */
+  showContextMenu: () => ipcRenderer.send('pet:showMenu'),
+
+  /**
+   * Called when a native menu action is dispatched to the renderer
+   * (e.g. 'pause', 'resume', 'wake').
+   */
+  onMenuAction: (callback: (action: string) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, action: string) => callback(action);
+    ipcRenderer.on('pet:menuAction', handler);
+    return () => ipcRenderer.removeListener('pet:menuAction', handler);
+  },
+
   // ── Settings ──────────────────────────────────────────────────
   getSettings: (): Promise<AppSettings> => ipcRenderer.invoke(IPC.GET_SETTINGS),
   setSettings: (settings: Partial<AppSettings>): Promise<AppSettings> =>

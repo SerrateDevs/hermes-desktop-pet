@@ -8,8 +8,11 @@
  * Movement: the pet asks the main process to move the native window
  * via IPC (pet:move). The sprite itself is CSS-drawn.
  *
- * Chat interaction: when chat is open, the FSM is paused and the pet
- * stays in calm idle. Clicking the pet opens the chat.
+ * Interaction:
+ *  - Left-click → opens chat
+ *  - Right-click → native OS context menu (pause, wake, settings, quit)
+ *  - Chat open → pet pauses in idle
+ *  - Menu actions dispatched via IPC 'pet:menuAction'
  */
 
 import { useEffect, useRef, useState, useCallback } from 'react';
@@ -21,36 +24,27 @@ import {
   type BehaviorState,
   type BehaviorContext,
 } from './pet-behavior';
-import ContextMenu, { type MenuItem } from './ContextMenu';
 
 // Must match PET_W / PET_H in window.ts
 const PET_W = 80;
 const PET_H = 80;
 
 export default function Pet() {
-  // 'thinking' comes from main (Hermes response), the rest from FSM
   const [extState, setExtState] = useState<PetState>('idle');
   const [behavior, setBehavior] = useState<BehaviorState>(() => initialBehavior(1));
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [menuPos, setMenuPos] = useState({ x: 0, y: 0 });
   const [paused, setPaused] = useState(false);
 
-  // Position in screen coordinates
   const posRef = useRef({
     x: 500,
     y: 400,
     direction: 1 as 1 | -1,
   });
 
-  // Track chat open state locally
   const chatOpenRef = useRef(false);
   const pausedRef = useRef(false);
-  const menuOpenRef = useRef(false);
   const lastInteractionRef = useRef(performance.now());
 
-  // Sync refs with state
   pausedRef.current = paused;
-  menuOpenRef.current = menuOpen;
 
   // Initialize position
   useEffect(() => {
@@ -68,8 +62,49 @@ export default function Pet() {
     const unsubState = window.pet.onStateChange((newState: PetState) => {
       setExtState(newState);
     });
-
     return () => unsubState();
+  }, []);
+
+  // ── Listen for native menu actions ─────────────────────────────
+  useEffect(() => {
+    const unsub = window.pet.onMenuAction((action: string) => {
+      switch (action) {
+        case 'pause':
+          setPaused(true);
+          break;
+        case 'resume':
+          setPaused(false);
+          lastInteractionRef.current = performance.now();
+          setBehavior((prev) => idleState(prev.direction));
+          break;
+        case 'wake':
+          lastInteractionRef.current = performance.now();
+          setPaused(false);
+          setBehavior((prev) => idleState(prev.direction));
+          break;
+      }
+    });
+    return () => unsub();
+  }, []);
+
+  // ── Listen for chat closed → resume movement ───────────────────
+  useEffect(() => {
+    const unsub = window.pet.onChatClosed(() => {
+      chatOpenRef.current = false;
+      lastInteractionRef.current = performance.now();
+      setBehavior((prev) => idleState(prev.direction));
+    });
+    return () => unsub();
+  }, []);
+
+  // ── Listen for wake-up signal ──────────────────────────────────
+  useEffect(() => {
+    const unsub = window.pet.onWakeUp?.(() => {
+      lastInteractionRef.current = performance.now();
+      setPaused(false);
+      setBehavior((prev) => idleState(prev.direction));
+    });
+    return () => unsub?.();
   }, []);
 
   // ── Main loop: behavior + movement ─────────────────────────────
@@ -81,15 +116,12 @@ export default function Pet() {
       const dt = Math.min((now - lastTime) / 1000, 0.1);
       lastTime = now;
 
-      // Sync direction
       posRef.current.direction = behavior.direction;
 
-      // Determine what to do
       const isThinking = extState === 'thinking' || extState === 'talking';
-      const isPaused = chatOpenRef.current || pausedRef.current || menuOpenRef.current;
+      const isPaused = chatOpenRef.current || pausedRef.current;
 
       if (!isThinking && !isPaused) {
-        // Run behavior FSM
         const ctx: BehaviorContext = {
           screenWidth: window.screen.width,
           petWidth: PET_W,
@@ -107,9 +139,8 @@ export default function Pet() {
           setBehavior(next);
         }
 
-        // Move only if walking
         if (behavior.kind === 'walking') {
-          const speed = 40; // px/sec
+          const speed = 40;
           const dir = behavior.direction;
           let newX = posRef.current.x + dir * speed * dt;
 
@@ -133,98 +164,23 @@ export default function Pet() {
     return () => cancelAnimationFrame(rafId);
   }, [behavior, extState]);
 
-  // ── Click → open chat + pause movement ─────────────────────────
+  // ── Left-click → open chat ─────────────────────────────────────
   const handleClick = useCallback(() => {
     lastInteractionRef.current = performance.now();
     chatOpenRef.current = true;
-    // Force idle while chatting
     setBehavior((prev) => idleState(prev.direction));
     window.pet.openChat();
   }, []);
 
-  // ── Listen for chat closed → resume movement ───────────────────
-  useEffect(() => {
-    const unsub = window.pet.onChatClosed(() => {
-      chatOpenRef.current = false;
-      lastInteractionRef.current = performance.now();
-      // Resume walking after a short idle
-      setBehavior((prev) => idleState(prev.direction));
-    });
-    return () => unsub();
-  }, []);
-
-  // ── Listen for wake-up signal (from tray / context menu) ───────
-  useEffect(() => {
-    const handler = () => {
-      lastInteractionRef.current = performance.now();
-      setPaused(false);
-      setBehavior((prev) => idleState(prev.direction));
-    };
-    // Use the exposed IPC bridge
-    const unsub = window.pet.onWakeUp?.(handler);
-    return () => unsub?.();
-  }, []);
-
-  // ── Right-click → context menu ─────────────────────────────────
+  // ── Right-click → native context menu ──────────────────────────
   const handleContextMenu = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    setMenuPos({ x: e.clientX, y: e.clientY });
-    setMenuOpen(true);
-  }, []);
-
-  const handleMenuSelect = useCallback((id: string) => {
-    switch (id) {
-      case 'chat':
-        chatOpenRef.current = true;
-        setBehavior((prev) => idleState(prev.direction));
-        window.pet.openChat();
-        break;
-      case 'toggle-pause':
-        setPaused((p) => {
-          const next = !p;
-          if (!next) {
-            // Resuming: reset interaction timer and start idle
-            lastInteractionRef.current = performance.now();
-            setBehavior((prev) => idleState(prev.direction));
-          }
-          return next;
-        });
-        break;
-      case 'wake':
-        lastInteractionRef.current = performance.now();
-        setPaused(false);
-        setBehavior((prev) => idleState(prev.direction));
-        break;
-      case 'settings':
-        window.pet.openSettings();
-        break;
-      case 'quit':
-        window.pet.quitApp();
-        break;
-    }
+    window.pet.showContextMenu();
   }, []);
 
   // ── Determine sprite state for rendering ───────────────────────
   const spriteState = resolveSpriteState(extState, behavior, chatOpenRef.current);
-
-  // Build menu items dynamically
-  const menuItems: MenuItem[] = [
-    { id: 'chat', label: 'Conversar', icon: '💬' },
-    { type: 'separator' as const, id: 'sep1', label: '' },
-    {
-      id: 'toggle-pause',
-      label: paused ? 'Retomar movimento' : 'Pausar movimento',
-      icon: paused ? '▶' : '⏸',
-      type: 'toggle' as const,
-      checked: !paused,
-    },
-    { id: 'wake', label: 'Acordar pet', icon: '⏰', disabled: behavior.kind !== 'sleeping' },
-    { type: 'separator' as const, id: 'sep2', label: '' },
-    { id: 'settings', label: 'Configurações', icon: '⚙' },
-    { type: 'separator' as const, id: 'sep3', label: '' },
-    { id: 'quit', label: 'Sair', icon: '✕' },
-  ];
 
   return (
     <div
@@ -239,16 +195,6 @@ export default function Pet() {
       onContextMenu={handleContextMenu}
     >
       <PetSprite state={spriteState} behavior={behavior} />
-
-      {menuOpen && (
-        <ContextMenu
-          items={menuItems}
-          x={menuPos.x}
-          y={menuPos.y}
-          onSelect={handleMenuSelect}
-          onClose={() => setMenuOpen(false)}
-        />
-      )}
     </div>
   );
 }
@@ -267,7 +213,6 @@ function resolveSpriteState(
 ): SpriteState {
   if (extState === 'thinking') return { kind: 'thinking' };
   if (extState === 'talking') return { kind: 'talking' };
-
   if (chatOpen) return { kind: 'idle' };
 
   switch (behavior.kind) {
@@ -299,7 +244,6 @@ function PetSprite({ state, behavior }: PetSpriteProps) {
   const isAction = behavior.kind === 'action';
   const actionType = behavior.action;
 
-  // Choose main body animation
   const bodyAnim = isWalking
     ? 'pet-walk-bob 0.4s ease-in-out infinite'
     : isSleeping
@@ -310,22 +254,15 @@ function PetSprite({ state, behavior }: PetSpriteProps) {
 
   return (
     <div style={{ width: '100%', height: '100%', position: 'relative' }}>
-      {/* Body wrapper with animation */}
-      <div
-        style={{
-          width: '100%',
-          height: '100%',
-          position: 'relative',
-          animation: bodyAnim,
-        }}
-      >
-        {/* Body — rounded blob */}
+      <div style={{ width: '100%', height: '100%', position: 'relative', animation: bodyAnim }}>
+        {/* Body */}
         <div
           style={{
             position: 'absolute',
             bottom: 8,
             left: '50%',
-            transform: actionType === 'look' ? 'translateX(-50%) rotate(-5deg)' : 'translateX(-50%)',
+            transform:
+              actionType === 'look' ? 'translateX(-50%) rotate(-5deg)' : 'translateX(-50%)',
             width: '52px',
             height: '44px',
             borderRadius: '50% 50% 45% 45%',
@@ -338,22 +275,13 @@ function PetSprite({ state, behavior }: PetSpriteProps) {
           {/* Eyes */}
           {isSleeping ? (
             <>
-              <div style={{ ...eyeStyle, left: '11px', top: '10px' }}>
-                <SleepingEye />
-              </div>
-              <div style={{ ...eyeStyle, right: '11px', top: '10px' }}>
-                <SleepingEye />
-              </div>
+              <div style={{ ...eyeStyle, left: '11px', top: '10px' }}><SleepingEye /></div>
+              <div style={{ ...eyeStyle, right: '11px', top: '10px' }}><SleepingEye /></div>
             </>
           ) : isThinking ? (
             <>
-              {/* Looking up when thinking */}
-              <div style={{ ...eyeStyle, left: '11px', top: '8px' }}>
-                <Eye lookUp />
-              </div>
-              <div style={{ ...eyeStyle, right: '11px', top: '8px' }}>
-                <Eye lookUp />
-              </div>
+              <div style={{ ...eyeStyle, left: '11px', top: '8px' }}><Eye lookUp /></div>
+              <div style={{ ...eyeStyle, right: '11px', top: '8px' }}><Eye lookUp /></div>
             </>
           ) : (
             <>
@@ -380,31 +308,21 @@ function PetSprite({ state, behavior }: PetSpriteProps) {
           <div style={{ ...blushStyle, right: '4px' }} />
         </div>
 
-        {/* Action indicator: small emoji badges for actions */}
-        {isAction && actionType && !isThinking && (
-          <ActionBadge action={actionType} />
-        )}
+        {/* Action badge */}
+        {isAction && actionType && !isThinking && <ActionBadge action={actionType} />}
       </div>
 
-      {/* Thought bubble when thinking */}
-      {isThinking && (
-        <div style={thinkBubbleStyle}>
-          💭
-        </div>
-      )}
+      {/* Thought bubble */}
+      {isThinking && <div style={thinkBubbleStyle}>💭</div>}
 
-      {/* Z's when sleeping */}
-      {isSleeping && (
-        <div style={sleepZStyle}>z</div>
-      )}
+      {/* Z's */}
+      {isSleeping && <div style={sleepZStyle}>z</div>}
 
       {/* Shadow */}
       <div style={shadowStyle} />
     </div>
   );
 }
-
-// ── Sub-components ────────────────────────────────────────────────
 
 function ActionBadge({ action }: { action: string }) {
   const emoji: Record<string, string> = {

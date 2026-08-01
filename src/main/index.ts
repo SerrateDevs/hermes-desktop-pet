@@ -21,6 +21,7 @@ import {
 import { createTray } from './tray';
 import { chatCompletion, type ChatTurn } from './hermes-client';
 import { getSettings, setSettings } from './settings-store';
+import { setupPetContextMenu } from './pet-menu';
 import {
   IPC,
   type SendMessagePayload,
@@ -147,6 +148,12 @@ app.whenReady().then(() => {
 
   // Settings window request from renderer
   ipcMain.on('settings:open', () => createSettingsWindow());
+
+  // Pet context menu (right-click)
+  setupPetContextMenu();
+
+  // Listen for menu actions dispatched to the renderer
+  // (handled in renderer via 'pet:menuAction')
 
   // Wake up: forward to pet renderer so it exits sleeping state
   ipcMain.on('pet:wakeUp', () => {
