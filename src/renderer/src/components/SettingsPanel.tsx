@@ -130,7 +130,11 @@ const containerStyle: React.CSSProperties = {
   fontFamily: "'Segoe UI', system-ui, sans-serif",
   background: '#0f172a',
   color: '#e2e8f0',
-  minHeight: '100vh',
+  height: '100vh',
+  overflowY: 'auto',
+  scrollbarWidth: 'thin',
+  scrollbarColor: 'rgba(255,255,255,0.15) transparent',
+  boxSizing: 'border-box',
 };
 
 const titleStyle: React.CSSProperties = {
