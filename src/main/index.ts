@@ -141,6 +141,20 @@ app.whenReady().then(() => {
   // Renderer requests chat open/close
   ipcMain.on('chat:open', () => showChatWindow());
   ipcMain.on('chat:close', () => closeChatWindow());
+
+  // App lifecycle
+  ipcMain.on('app:quit', () => app.quit());
+
+  // Settings window request from renderer
+  ipcMain.on('settings:open', () => createSettingsWindow());
+
+  // Wake up: forward to pet renderer so it exits sleeping state
+  ipcMain.on('pet:wakeUp', () => {
+    const petWin = getPetWindow();
+    if (petWin && !petWin.isDestroyed()) {
+      petWin.webContents.send('pet:wake');
+    }
+  });
 });
 
 // Tray app: don't quit when windows close. The pet window is always alive

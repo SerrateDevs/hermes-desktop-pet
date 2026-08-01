@@ -21,6 +21,7 @@ import {
   type BehaviorState,
   type BehaviorContext,
 } from './pet-behavior';
+import ContextMenu, { type MenuItem } from './ContextMenu';
 
 // Must match PET_W / PET_H in window.ts
 const PET_W = 80;
@@ -30,6 +31,9 @@ export default function Pet() {
   // 'thinking' comes from main (Hermes response), the rest from FSM
   const [extState, setExtState] = useState<PetState>('idle');
   const [behavior, setBehavior] = useState<BehaviorState>(() => initialBehavior(1));
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuPos, setMenuPos] = useState({ x: 0, y: 0 });
+  const [paused, setPaused] = useState(false);
 
   // Position in screen coordinates
   const posRef = useRef({
@@ -40,7 +44,13 @@ export default function Pet() {
 
   // Track chat open state locally
   const chatOpenRef = useRef(false);
+  const pausedRef = useRef(false);
+  const menuOpenRef = useRef(false);
   const lastInteractionRef = useRef(performance.now());
+
+  // Sync refs with state
+  pausedRef.current = paused;
+  menuOpenRef.current = menuOpen;
 
   // Initialize position
   useEffect(() => {
@@ -76,7 +86,7 @@ export default function Pet() {
 
       // Determine what to do
       const isThinking = extState === 'thinking' || extState === 'talking';
-      const isPaused = chatOpenRef.current;
+      const isPaused = chatOpenRef.current || pausedRef.current || menuOpenRef.current;
 
       if (!isThinking && !isPaused) {
         // Run behavior FSM
@@ -143,8 +153,78 @@ export default function Pet() {
     return () => unsub();
   }, []);
 
+  // ── Listen for wake-up signal (from tray / context menu) ───────
+  useEffect(() => {
+    const handler = () => {
+      lastInteractionRef.current = performance.now();
+      setPaused(false);
+      setBehavior((prev) => idleState(prev.direction));
+    };
+    // Use the exposed IPC bridge
+    const unsub = window.pet.onWakeUp?.(handler);
+    return () => unsub?.();
+  }, []);
+
+  // ── Right-click → context menu ─────────────────────────────────
+  const handleContextMenu = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setMenuPos({ x: e.clientX, y: e.clientY });
+    setMenuOpen(true);
+  }, []);
+
+  const handleMenuSelect = useCallback((id: string) => {
+    switch (id) {
+      case 'chat':
+        chatOpenRef.current = true;
+        setBehavior((prev) => idleState(prev.direction));
+        window.pet.openChat();
+        break;
+      case 'toggle-pause':
+        setPaused((p) => {
+          const next = !p;
+          if (!next) {
+            // Resuming: reset interaction timer and start idle
+            lastInteractionRef.current = performance.now();
+            setBehavior((prev) => idleState(prev.direction));
+          }
+          return next;
+        });
+        break;
+      case 'wake':
+        lastInteractionRef.current = performance.now();
+        setPaused(false);
+        setBehavior((prev) => idleState(prev.direction));
+        break;
+      case 'settings':
+        window.pet.openSettings();
+        break;
+      case 'quit':
+        window.pet.quitApp();
+        break;
+    }
+  }, []);
+
   // ── Determine sprite state for rendering ───────────────────────
   const spriteState = resolveSpriteState(extState, behavior, chatOpenRef.current);
+
+  // Build menu items dynamically
+  const menuItems: MenuItem[] = [
+    { id: 'chat', label: 'Conversar', icon: '💬' },
+    { type: 'separator' as const, id: 'sep1', label: '' },
+    {
+      id: 'toggle-pause',
+      label: paused ? 'Retomar movimento' : 'Pausar movimento',
+      icon: paused ? '▶' : '⏸',
+      type: 'toggle' as const,
+      checked: !paused,
+    },
+    { id: 'wake', label: 'Acordar pet', icon: '⏰', disabled: behavior.kind !== 'sleeping' },
+    { type: 'separator' as const, id: 'sep2', label: '' },
+    { id: 'settings', label: 'Configurações', icon: '⚙' },
+    { type: 'separator' as const, id: 'sep3', label: '' },
+    { id: 'quit', label: 'Sair', icon: '✕' },
+  ];
 
   return (
     <div
@@ -156,8 +236,19 @@ export default function Pet() {
         transition: 'transform 0.15s ease',
       }}
       onClick={handleClick}
+      onContextMenu={handleContextMenu}
     >
       <PetSprite state={spriteState} behavior={behavior} />
+
+      {menuOpen && (
+        <ContextMenu
+          items={menuItems}
+          x={menuPos.x}
+          y={menuPos.y}
+          onSelect={handleMenuSelect}
+          onClose={() => setMenuOpen(false)}
+        />
+      )}
     </div>
   );
 }

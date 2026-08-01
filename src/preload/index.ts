@@ -45,6 +45,8 @@ const api = {
   openChat: () => ipcRenderer.send('chat:open'),
   /** Close the chat window */
   closeChat: () => ipcRenderer.send('chat:close'),
+  /** Open the settings window */
+  openSettings: () => ipcRenderer.send('settings:open'),
 
   /**
    * Called when chat window is closed externally (blur).
@@ -56,14 +58,27 @@ const api = {
     return () => ipcRenderer.removeListener('chat:closed', handler);
   },
 
+  /**
+   * Called when the pet should wake up (from tray menu, etc).
+   */
+  onWakeUp: (callback: () => void) => {
+    const handler = () => callback();
+    ipcRenderer.on('pet:wake', handler);
+    return () => ipcRenderer.removeListener('pet:wake', handler);
+  },
+
   // ── Settings ──────────────────────────────────────────────────
   getSettings: (): Promise<AppSettings> => ipcRenderer.invoke(IPC.GET_SETTINGS),
   setSettings: (settings: Partial<AppSettings>): Promise<AppSettings> =>
     ipcRenderer.invoke(IPC.SET_SETTINGS, settings),
 
-  // ── Pet movement ──────────────────────────────────────────────
+  // ── Movement & app control ────────────────────────────────────
   /** Move the pet window to screen coordinates (x, y) */
   movePet: (x: number, y: number) => ipcRenderer.send('pet:move', x, y),
+  /** Quit the entire application */
+  quitApp: () => ipcRenderer.send('app:quit'),
+  /** Restart the behavior cycle (wake up, start walking) */
+  wakeUp: () => ipcRenderer.send('pet:wakeUp'),
 
   // ── Pet state (cross-window) ──────────────────────────────────
   setPetState: (state: PetState) => ipcRenderer.send(IPC.SET_PET_STATE, state),
