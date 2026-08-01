@@ -93,6 +93,9 @@ export default function SpriteAnimator({
 
   const displayW = frameWidth * scale;
   const displayH = frameHeight * scale;
+  // The sheet is 8 columns wide; total width must scale up too
+  const sheetW = frameWidth * 8 * scale;
+  const sheetH = frameHeight * 10 * scale; // 10 rows
 
   return (
     <div
@@ -101,11 +104,11 @@ export default function SpriteAnimator({
         height: `${displayH}px`,
         backgroundImage: `url(${src})`,
         backgroundRepeat: 'no-repeat',
-        // Step through the sheet: negative offsets to move left/up
-        backgroundPosition: `-${currentFrame * frameWidth}px -${anim.row * frameHeight}px`,
-        backgroundSize: `${frameWidth * 8}px auto`, // 8 columns; adjust if sheet differs
+        // Step through the sheet: negative offsets scaled to match display size
+        backgroundPosition: `-${currentFrame * frameWidth * scale}px -${anim.row * frameHeight * scale}px`,
+        backgroundSize: `${sheetW}px ${sheetH}px`,
         imageRendering: 'pixelated',
-        transform: 'translateZ(0)', // GPU acceleration
+        transform: 'translateZ(0)',
       }}
     />
   );
