@@ -1,18 +1,13 @@
 /**
  * Pet component — lives inside the small pet window (80×80px).
  *
- * Uses a behavior FSM (pet-behavior.ts) for emergent behavior:
- * walks in bursts, idles, does actions (look, stretch, scratch, yawn),
- * and falls asleep when left alone.
- *
- * Movement: the pet asks the main process to move the native window
- * via IPC (pet:move). The sprite itself is CSS-drawn.
+ * Uses a real pixel-art cat spritesheet (cat-sprite.png) with the
+ * SpriteAnimator component for animation. Behavior is driven by the
+ * same FSM (pet-behavior.ts).
  *
  * Interaction:
  *  - Left-click → opens chat
- *  - Right-click → native OS context menu (pause, wake, settings, quit)
- *  - Chat open → pet pauses in idle
- *  - Menu actions dispatched via IPC 'pet:menuAction'
+ *  - Right-click → native OS context menu
  */
 
 import { useEffect, useRef, useState, useCallback } from 'react';
@@ -24,15 +19,18 @@ import {
   type BehaviorState,
   type BehaviorContext,
 } from './pet-behavior';
+import SpriteAnimator from './SpriteAnimator';
+import { getAnimation, FRAME_W, FRAME_H, SCALE } from './cat-sprite-config';
 
-// Must match PET_W / PET_H in window.ts
-const PET_W = 80;
-const PET_H = 80;
+// Display size = frame size * scale (32 * 2.5 = 80px)
+const PET_W = FRAME_W * SCALE;
+const PET_H = FRAME_H * SCALE;
 
 export default function Pet() {
   const [extState, setExtState] = useState<PetState>('idle');
   const [behavior, setBehavior] = useState<BehaviorState>(() => initialBehavior(1));
   const [paused, setPaused] = useState(false);
+  const [variantSeed, setVariantSeed] = useState(0);
 
   const posRef = useRef({
     x: 500,
@@ -57,7 +55,7 @@ export default function Pet() {
     };
   }, []);
 
-  // ── Listen for external state (thinking/talking from Hermes) ───
+  // ── Listen for external state ──────────────────────────────────
   useEffect(() => {
     const unsubState = window.pet.onStateChange((newState: PetState) => {
       setExtState(newState);
@@ -87,7 +85,7 @@ export default function Pet() {
     return () => unsub();
   }, []);
 
-  // ── Listen for chat closed → resume movement ───────────────────
+  // ── Listen for chat closed ─────────────────────────────────────
   useEffect(() => {
     const unsub = window.pet.onChatClosed(() => {
       chatOpenRef.current = false;
@@ -127,6 +125,7 @@ export default function Pet() {
           petWidth: PET_W,
         };
 
+        const prevKind = behavior.kind;
         const next = behaviorTick(
           behavior,
           ctx,
@@ -136,6 +135,10 @@ export default function Pet() {
         );
 
         if (next !== behavior) {
+          // Roll a new variant seed when behavior changes
+          if (next.kind !== prevKind) {
+            setVariantSeed(Math.floor(Math.random() * 100));
+          }
           setBehavior(next);
         }
 
@@ -179,8 +182,9 @@ export default function Pet() {
     window.pet.showContextMenu();
   }, []);
 
-  // ── Determine sprite state for rendering ───────────────────────
-  const spriteState = resolveSpriteState(extState, behavior, chatOpenRef.current);
+  // ── Resolve animation ──────────────────────────────────────────
+  const spriteKind = resolveSpriteKind(extState, behavior.kind, chatOpenRef.current);
+  const anim = getAnimation(spriteKind, behavior.action, variantSeed);
 
   return (
     <div
@@ -188,292 +192,86 @@ export default function Pet() {
         width: '100%',
         height: '100%',
         cursor: 'pointer',
+        display: 'flex',
+        alignItems: 'flex-end',
+        justifyContent: 'center',
+        // Flip horizontally when walking left
         transform: `scaleX(${behavior.direction === -1 ? -1 : 1})`,
         transition: 'transform 0.15s ease',
       }}
       onClick={handleClick}
       onContextMenu={handleContextMenu}
     >
-      <PetSprite state={spriteState} behavior={behavior} />
-    </div>
-  );
-}
+      <SpriteAnimator
+        src="/cat-sprite.png"
+        anim={anim}
+        frameWidth={FRAME_W}
+        frameHeight={FRAME_H}
+        scale={SCALE}
+      />
 
-// ── Map FSM state to sprite visual state ──────────────────────────
-
-interface SpriteState {
-  kind: 'idle' | 'walking' | 'thinking' | 'talking' | 'sleeping';
-  action?: string;
-}
-
-function resolveSpriteState(
-  extState: PetState,
-  behavior: BehaviorState,
-  chatOpen: boolean,
-): SpriteState {
-  if (extState === 'thinking') return { kind: 'thinking' };
-  if (extState === 'talking') return { kind: 'talking' };
-  if (chatOpen) return { kind: 'idle' };
-
-  switch (behavior.kind) {
-    case 'walking':
-      return { kind: 'walking' };
-    case 'idle':
-      return { kind: 'idle' };
-    case 'action':
-      return { kind: 'idle', action: behavior.action };
-    case 'sleeping':
-      return { kind: 'sleeping' };
-    default:
-      return { kind: 'idle' };
-  }
-}
-
-// ── CSS-drawn sprite ──────────────────────────────────────────────
-
-interface PetSpriteProps {
-  state: SpriteState;
-  behavior: BehaviorState;
-}
-
-function PetSprite({ state, behavior }: PetSpriteProps) {
-  const isThinking = state.kind === 'thinking';
-  const isSleeping = state.kind === 'sleeping';
-  const isTalking = state.kind === 'talking';
-  const isWalking = state.kind === 'walking';
-  const isAction = behavior.kind === 'action';
-  const actionType = behavior.action;
-
-  const bodyAnim = isWalking
-    ? 'pet-walk-bob 0.4s ease-in-out infinite'
-    : isSleeping
-      ? 'pet-breathe 3s ease-in-out infinite'
-      : isThinking
-        ? 'pet-think-pulse 0.8s ease-in-out infinite'
-        : 'pet-idle-bob 2.5s ease-in-out infinite';
-
-  return (
-    <div style={{ width: '100%', height: '100%', position: 'relative' }}>
-      <div style={{ width: '100%', height: '100%', position: 'relative', animation: bodyAnim }}>
-        {/* Body */}
+      {/* Thought bubble overlay when thinking */}
+      {spriteKind === 'thinking' && (
         <div
           style={{
             position: 'absolute',
-            bottom: 8,
-            left: '50%',
-            transform:
-              actionType === 'look' ? 'translateX(-50%) rotate(-5deg)' : 'translateX(-50%)',
-            width: '52px',
-            height: '44px',
-            borderRadius: '50% 50% 45% 45%',
-            background: 'linear-gradient(135deg, #6ee7b7 0%, #34d399 60%, #10b981 100%)',
-            boxShadow: '0 4px 12px rgba(16, 185, 129, 0.4), inset -4px -4px 8px rgba(0,0,0,0.15)',
-            border: '2px solid rgba(255,255,255,0.3)',
-            transition: 'transform 0.3s ease',
+            top: '2px',
+            right: '2px',
+            width: '20px',
+            height: '20px',
+            borderRadius: '50%',
+            background: 'rgba(255,255,255,0.95)',
+            boxShadow: '0 2px 8px rgba(0,0,0,0.15)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            fontSize: '12px',
+            animation: 'pet-think-bounce 0.6s ease-in-out infinite',
           }}
         >
-          {/* Eyes */}
-          {isSleeping ? (
-            <>
-              <div style={{ ...eyeStyle, left: '11px', top: '10px' }}><SleepingEye /></div>
-              <div style={{ ...eyeStyle, right: '11px', top: '10px' }}><SleepingEye /></div>
-            </>
-          ) : isThinking ? (
-            <>
-              <div style={{ ...eyeStyle, left: '11px', top: '8px' }}><Eye lookUp /></div>
-              <div style={{ ...eyeStyle, right: '11px', top: '8px' }}><Eye lookUp /></div>
-            </>
-          ) : (
-            <>
-              <div style={{ ...eyeStyle, left: '11px', top: '10px' }}>
-                <Eye lookLeft={actionType === 'look' && behavior.direction === -1} />
-              </div>
-              <div style={{ ...eyeStyle, right: '11px', top: '10px' }}>
-                <Eye lookLeft={actionType === 'look' && behavior.direction === -1} />
-              </div>
-            </>
-          )}
-
-          {/* Mouth */}
-          {isTalking ? (
-            <div style={talkingMouthStyle} />
-          ) : isSleeping ? null : isAction && actionType === 'yawn' ? (
-            <div style={yawnMouthStyle} />
-          ) : (
-            <div style={smileMouthStyle} />
-          )}
-
-          {/* Blush */}
-          <div style={{ ...blushStyle, left: '4px' }} />
-          <div style={{ ...blushStyle, right: '4px' }} />
+          💭
         </div>
+      )}
 
-        {/* Action badge */}
-        {isAction && actionType && !isThinking && <ActionBadge action={actionType} />}
-      </div>
-
-      {/* Thought bubble */}
-      {isThinking && <div style={thinkBubbleStyle}>💭</div>}
-
-      {/* Z's */}
-      {isSleeping && <div style={sleepZStyle}>z</div>}
-
-      {/* Shadow */}
-      <div style={shadowStyle} />
+      {/* Small shadow under the cat */}
+      <div
+        style={{
+          position: 'absolute',
+          bottom: '2px',
+          left: '50%',
+          transform: 'translateX(-50%)',
+          width: `${PET_W * 0.5}px`,
+          height: '6px',
+          borderRadius: '50%',
+          background: 'rgba(0,0,0,0.2)',
+          filter: 'blur(3px)',
+        }}
+      />
     </div>
   );
 }
 
-function ActionBadge({ action }: { action: string }) {
-  const emoji: Record<string, string> = {
-    look: '👀',
-    stretch: '🤸',
-    scratch: '🐾',
-    yawn: '🥱',
-    sit: '💨',
-  };
-  return (
-    <div
-      style={{
-        position: 'absolute',
-        top: '0',
-        right: '0',
-        width: '20px',
-        height: '20px',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        fontSize: '12px',
-        opacity: 0.7,
-        animation: 'pet-think-bounce 0.8s ease-in-out infinite',
-      }}
-    >
-      {emoji[action] ?? '✨'}
-    </div>
-  );
+// ── Helpers ───────────────────────────────────────────────────────
+
+function resolveSpriteKind(
+  extState: PetState,
+  behaviorKind: string,
+  chatOpen: boolean,
+): 'walking' | 'idle' | 'action' | 'sleeping' | 'thinking' | 'talking' {
+  if (extState === 'thinking') return 'thinking';
+  if (extState === 'talking') return 'talking';
+  if (chatOpen) return 'idle';
+
+  switch (behaviorKind) {
+    case 'walking':
+      return 'walking';
+    case 'idle':
+      return 'idle';
+    case 'action':
+      return 'action';
+    case 'sleeping':
+      return 'sleeping';
+    default:
+      return 'idle';
+  }
 }
-
-// ── Styles ────────────────────────────────────────────────────────
-
-const eyeStyle: React.CSSProperties = {
-  position: 'absolute',
-  width: '8px',
-  height: '8px',
-  borderRadius: '50%',
-  background: '#fff',
-  overflow: 'hidden',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-};
-
-const blushStyle: React.CSSProperties = {
-  position: 'absolute',
-  bottom: '6px',
-  width: '6px',
-  height: '4px',
-  borderRadius: '50%',
-  background: 'rgba(244, 114, 182, 0.5)',
-};
-
-function Eye({ lookUp = false, lookLeft = false }: { lookUp?: boolean; lookLeft?: boolean }) {
-  return (
-    <div
-      style={{
-        width: '4px',
-        height: '4px',
-        borderRadius: '50%',
-        background: '#1e293b',
-        marginLeft: lookLeft ? '-2px' : '0',
-        marginTop: lookUp ? '-2px' : '0',
-      }}
-    />
-  );
-}
-
-function SleepingEye() {
-  return (
-    <div
-      style={{
-        width: '6px',
-        height: '1.5px',
-        borderRadius: '50%',
-        background: '#1e293b',
-      }}
-    />
-  );
-}
-
-const smileMouthStyle: React.CSSProperties = {
-  position: 'absolute',
-  bottom: '10px',
-  left: '50%',
-  transform: 'translateX(-50%)',
-  width: '6px',
-  height: '3px',
-  borderRadius: '50%',
-  background: '#064e3b',
-};
-
-const yawnMouthStyle: React.CSSProperties = {
-  position: 'absolute',
-  bottom: '8px',
-  left: '50%',
-  transform: 'translateX(-50%)',
-  width: '8px',
-  height: '10px',
-  borderRadius: '50%',
-  background: '#064e3b',
-  animation: 'pet-yawn 1.5s ease-in-out',
-};
-
-const talkingMouthStyle: React.CSSProperties = {
-  position: 'absolute',
-  bottom: '8px',
-  left: '50%',
-  transform: 'translateX(-50%)',
-  width: '8px',
-  height: '6px',
-  borderRadius: '0 0 50% 50%',
-  background: '#064e3b',
-  animation: 'pet-talk 0.2s ease-in-out infinite alternate',
-};
-
-const thinkBubbleStyle: React.CSSProperties = {
-  position: 'absolute',
-  top: '2px',
-  right: '2px',
-  width: '28px',
-  height: '28px',
-  borderRadius: '50%',
-  background: 'rgba(255,255,255,0.95)',
-  boxShadow: '0 2px 8px rgba(0,0,0,0.15)',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  fontSize: '16px',
-  animation: 'pet-think-bounce 0.6s ease-in-out infinite',
-};
-
-const sleepZStyle: React.CSSProperties = {
-  position: 'absolute',
-  top: '0',
-  right: '8px',
-  fontSize: '18px',
-  fontWeight: 'bold',
-  color: 'rgba(255,255,255,0.8)',
-  textShadow: '0 1px 4px rgba(0,0,0,0.3)',
-  animation: 'pet-z-float 2s ease-in-out infinite',
-};
-
-const shadowStyle: React.CSSProperties = {
-  position: 'absolute',
-  bottom: '2px',
-  left: '50%',
-  transform: 'translateX(-50%)',
-  width: '44px',
-  height: '8px',
-  borderRadius: '50%',
-  background: 'rgba(0,0,0,0.25)',
-  filter: 'blur(3px)',
-};

@@ -75,3 +75,18 @@ export interface MessageUpdatePayload {
   done: boolean;
   error?: string;
 }
+
+// ── Sprite animation ──────────────────────────────────────────────
+
+export interface SpriteAnimConfig {
+  /** Row index in the spritesheet (0 = top row) */
+  row: number;
+  /** Number of frames in this row */
+  frames: number;
+  /** Playback speed in frames per second */
+  fps: number;
+  /** Whether the animation should loop */
+  loop?: boolean;
+  /** Called once when a non-looping animation finishes */
+  onComplete?: () => void;
+}

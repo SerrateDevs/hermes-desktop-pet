@@ -21,7 +21,7 @@ import { join } from 'node:path';
 
 const isDev = !app.isPackaged;
 
-// Pet window dimensions
+// Pet window dimensions — must match FRAME_W * SCALE in cat-sprite-config.ts
 const PET_W = 80;
 const PET_H = 80;
 
