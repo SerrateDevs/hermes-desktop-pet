@@ -1,0 +1,80 @@
+/**
+ * Preload script — secure bridge between main and renderer.
+ *
+ * Exposes a minimal, typed API via contextBridge. The renderer never
+ * touches Node APIs directly; everything goes through here.
+ */
+
+import { contextBridge, ipcRenderer } from 'electron';
+import {
+  IPC,
+  type AppSettings,
+  type SendMessagePayload,
+  type MessageUpdatePayload,
+  type PetState,
+} from '../shared/types';
+
+const api = {
+  // ── Chat ──────────────────────────────────────────────────────
+  sendMessage: (payload: SendMessagePayload) =>
+    ipcRenderer.invoke(IPC.SEND_MESSAGE, payload),
+
+  /**
+   * Listen for message updates (assistant reply, errors).
+   * Only relevant in the chat window.
+   */
+  onMessageUpdate: (callback: (update: MessageUpdatePayload) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, update: MessageUpdatePayload) =>
+      callback(update);
+    ipcRenderer.on(IPC.ON_MESSAGE, handler);
+    return () => ipcRenderer.removeListener(IPC.ON_MESSAGE, handler);
+  },
+
+  /**
+   * Listen for pet state changes (thinking, idle, etc).
+   * Used by both pet and chat windows.
+   */
+  onStateChange: (callback: (state: PetState) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, state: PetState) =>
+      callback(state);
+    ipcRenderer.on(IPC.ON_STATE_CHANGE, handler);
+    return () => ipcRenderer.removeListener(IPC.ON_STATE_CHANGE, handler);
+  },
+
+  /** Open the chat window */
+  openChat: () => ipcRenderer.send('chat:open'),
+  /** Close the chat window */
+  closeChat: () => ipcRenderer.send('chat:close'),
+
+  /**
+   * Called when chat window is closed externally (blur).
+   * Only listened in the pet window.
+   */
+  onChatClosed: (callback: () => void) => {
+    const handler = () => callback();
+    ipcRenderer.on('chat:closed', handler);
+    return () => ipcRenderer.removeListener('chat:closed', handler);
+  },
+
+  // ── Settings ──────────────────────────────────────────────────
+  getSettings: (): Promise<AppSettings> => ipcRenderer.invoke(IPC.GET_SETTINGS),
+  setSettings: (settings: Partial<AppSettings>): Promise<AppSettings> =>
+    ipcRenderer.invoke(IPC.SET_SETTINGS, settings),
+
+  // ── Pet movement ──────────────────────────────────────────────
+  /** Move the pet window to screen coordinates (x, y) */
+  movePet: (x: number, y: number) => ipcRenderer.send('pet:move', x, y),
+
+  // ── Pet state (cross-window) ──────────────────────────────────
+  setPetState: (state: PetState) => ipcRenderer.send(IPC.SET_PET_STATE, state),
+  onPetState: (callback: (state: PetState) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, state: PetState) =>
+      callback(state);
+    ipcRenderer.on(IPC.ON_PET_STATE, handler);
+    return () => ipcRenderer.removeListener(IPC.ON_PET_STATE, handler);
+  },
+};
+
+export type PetApi = typeof api;
+
+contextBridge.exposeInMainWorld('pet', api);
