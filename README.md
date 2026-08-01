@@ -1,16 +1,24 @@
-# Desktop Pet 🐾
+# 🐱 Hermes Desktop Pet
 
-A desktop pet that walks around your screen and works as an AI assistant powered by [Hermes Agent](https://hermes-agent.nousresearch.com).
+[Leia em Português](README.pt-BR.md)
 
-## What it does
+A virtual desktop pet that walks around your Windows desktop and works as an AI assistant — powered by [Hermes Agent](https://hermes-agent.nousresearch.com).
 
-- A cute pet walks across the bottom of your desktop
-- Click the pet to open a chat panel
-- Chat is powered by Hermes Agent's API server (OpenAI-compatible endpoint)
-- The pet gets a "thinking" animation while the agent processes your request
-- Under the hood, the agent has full tool access (terminal, files, web, skills, memory)
+Click the pet to chat. It uses the Hermes Agent API server (OpenAI-compatible endpoint) to respond to your messages, execute commands, access files, the web, and everything Hermes can do.
 
-## Quick Start
+![Desktop Pet](resources/sprites/cat-sprite.png)
+
+## ✨ Features
+
+- 🐾 Pixel-art pet that walks along the bottom of your desktop
+- 💬 Click to open a chat and talk with the assistant
+- 🧠 Behavior FSM: walks, stops, scratches, grooms, sleeps
+- 🤖 Hermes Agent integration (terminal, files, web, skills, memory)
+- 🖤 Native context menu (right-click): pause, wake, settings, quit
+- 😴 Falls asleep after 60s of inactivity (slow breathing animation)
+- 🎨 Customizable spritesheet (swap the PNG, keep the layout)
+
+## 🚀 Getting Started
 
 ### Prerequisites
 
@@ -39,12 +47,13 @@ hermes gateway start
 ### 2. Install & Run
 
 ```bash
+git clone https://github.com/SerrateDevs/hermes-desktop-pet.git
+cd hermes-desktop-pet
 npm install
 npm run dev
 ```
 
-The pet appears at the bottom of your screen. Right-click the system tray
-icon → **Settings** to configure the Hermes API server URL and key.
+The cat appears at the bottom of your screen. Right-click → **Settings** to configure the Hermes API server URL and key.
 
 ### 3. Build
 
@@ -52,52 +61,83 @@ icon → **Settings** to configure the Hermes API server URL and key.
 npm run build:win
 ```
 
-Produces an installer in `release/`.
+Produces an NSIS installer in `release/`.
 
-## How It Works
+## 🎮 Controls
+
+| Action | Result |
+|--------|--------|
+| Left-click the pet | Opens chat |
+| Right-click the pet | Context menu |
+| Tray icon → Settings | Settings window |
+
+## 🐱 How It Works
 
 ```
 ┌──────────────────────────┐
 │      Electron App        │
 │                          │
-│  Pet sprite (transparent │    HTTP POST
-│  always-on-top window)   │ ──────────────►  Hermes Agent API Server
-│                          │  /v1/chat/        (localhost:8642)
-│  Chat panel (React)      │  completions
-│                          │ ◄──────────────  Agent response
-│  System tray             │                  (with tools: terminal,
-│                          │                   files, web, skills...)
+│  Pet sprite (small       │       HTTP POST
+│  transparent window      │ ────────────────►  Hermes Agent API Server
+│  that moves on screen)   │  /v1/chat/          (localhost:8642)
+│                          │  completions
+│  Chat panel (separate    │ ◄────────────────  Agent response
+│  window with bubbles)    │                     (with tools)
 └──────────────────────────┘
 ```
 
-## Customization
+- **Pet window**: transparent, borderless, always-on-top. Moves natively across the screen.
+- **Chat window**: opens next to the pet. Dark style with typing indicator.
+- **Hermes client**: sends OpenAI-compatible requests to `localhost:8642`.
+- **Behavior**: FSM that transitions between walking → idle → action → sleeping.
 
-### Pet Sprite
+## 🎨 Custom Sprite
 
-The MVP uses a CSS-drawn blob. To use a custom sprite:
+The default sprite is the cat from [elthen.itch.io](https://elthen.itch.io/2d-pixel-art-cat-sprites) (256x320px, 10 animations).
 
-1. Replace the `PetSprite` component in `src/renderer/src/components/Pet.tsx`
-2. Or drop a spritesheet PNG into `resources/` and load it as an `<img>`
+To use your own sprite:
+1. Replace `src/renderer/public/cat-sprite.png`
+2. Edit `src/renderer/src/components/cat-sprite-config.ts` with the row mapping
+3. Sheet must have 32x32px frames, 8 columns
 
-### Pet Behavior
+See `resources/sprites/README.md` for format details.
 
-Edit `src/renderer/src/components/Pet.tsx` — the movement AI is a simple
-pacing loop that you can extend with:
+## 🧱 Tech Stack
 
-- Gravity / jumping
-- Edge climbing
-- Random idle behaviors
-- Reaction to mouse cursor proximity
-- Multi-monitor support
-
-## Tech Stack
-
-- **Electron** — transparent, always-on-top window
-- **React + TypeScript** — UI
-- **Tailwind CSS** — styling utilities
+- **Electron 33** — transparent always-on-top window + system tray
+- **React 18 + TypeScript** — UI
+- **Tailwind CSS** — utility styles
 - **electron-vite** — build tooling
+- **electron-store** — settings persistence
 - **Hermes Agent API Server** — AI backend (OpenAI-compatible)
 
-## License
+## 📁 Project Structure
+
+```
+src/
+  shared/types.ts             — shared types + IPC constants
+  main/
+    index.ts                  — entry point, IPC handlers
+    window.ts                 — transparent windows (pet + chat + settings)
+    tray.ts                   — system tray
+    hermes-client.ts          — HTTP client for Hermes API
+    pet-menu.ts               — native context menu
+    settings-store.ts         — persistence (electron-store)
+  preload/index.ts            — secure IPC bridge (contextBridge)
+  renderer/
+    index.html
+    public/cat-sprite.png     — pet spritesheet
+    src/
+      App.tsx                 — root, multi-window routing
+      components/
+        Pet.tsx               — sprite + movement logic
+        ChatPanel.tsx         — chat UI
+        SettingsPanel.tsx     — Hermes URL/key config
+        SpriteAnimator.tsx    — spritesheet player
+        cat-sprite-config.ts  — animation → behavior mapping
+        pet-behavior.ts       — behavior FSM
+```
+
+## 📄 License
 
 MIT
